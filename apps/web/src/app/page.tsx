@@ -1,7 +1,17 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { authService, User } from '@/lib/auth';
+import { apiClient } from '@/lib/api';
+
+interface Student {
+  id: string;
+  firstName: string;
+  lastName: string;
+  grade: string;
+  supportLevel: string;
+}
 
 interface DashboardStats {
   totalStudents: number;
@@ -10,131 +20,80 @@ interface DashboardStats {
   recentUpdates: number;
 }
 
-interface Student {
-  id: string;
-  name: string;
-  grade: string;
-  readingLevel: 'Emerging' | 'Developing' | 'Proficient';
-  writingLevel: 'Emerging' | 'Developing' | 'Proficient';
-  lastComment: string;
-  lastUpdated: string;
-}
-
 export default function Home() {
+  const router = useRouter();
+  const [user, setUser] = useState<User | null>(null);
   const [apiStatus, setApiStatus] = useState<'checking' | 'connected' | 'error'>('checking');
   const [stats, setStats] = useState<DashboardStats>({
-    totalStudents: 127,
-    needSupport: 23,
-    onTrack: 85,
-    recentUpdates: 12
+    totalStudents: 0,
+    needSupport: 0,
+    onTrack: 0,
+    recentUpdates: 0
   });
   const [students, setStudents] = useState<Student[]>([]);
+  const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('Student Records');
 
   useEffect(() => {
-    // Check API connection
-    fetch('http://localhost:3001/health')
-      .then(res => res.json())
-      .then(data => {
-        if (data.status === 'OK') {
-          setApiStatus('connected');
-          fetchDashboardData();
-        } else {
-          setApiStatus('error');
-          loadMockData();
-        }
-      })
-      .catch(() => {
+    const checkAuth = async () => {
+      const currentUser = authService.getUser();
+      if (!currentUser) {
+        router.push('/login');
+        return;
+      }
+      setUser(currentUser);
+      
+      // Check API connection and fetch data
+      try {
+        await fetchDashboardData();
+        setApiStatus('connected');
+      } catch (error) {
+        console.error('Error fetching dashboard data:', error);
         setApiStatus('error');
-        loadMockData();
-      });
-  }, []);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    checkAuth();
+  }, [router]);
 
   const fetchDashboardData = async () => {
     try {
-      // Fetch students data
-      const studentsResponse = await fetch('http://localhost:3001/api/students');
-      if (studentsResponse.ok) {
-        const studentsData = await studentsResponse.json();
-        setStudents(studentsData.slice(0, 6)); // Show first 6 for dashboard
-        
-        // Update stats based on real data
-        setStats({
-          totalStudents: studentsData.length,
-          needSupport: studentsData.filter((s: any) => s.needsSupport).length,
-          onTrack: Math.round((studentsData.filter((s: any) => !s.needsSupport).length / studentsData.length) * 100),
-          recentUpdates: studentsData.filter((s: any) => 
-            new Date(s.updatedAt) > new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-          ).length
-        });
-      } else {
-        loadMockData();
+      interface StudentsResponse {
+        students: Student[];
+        pagination: {
+          total: number;
+        };
       }
+      
+      const response = await apiClient.get<StudentsResponse>('/students');
+      const allStudents = response.students;
+      
+      setStudents(allStudents.slice(0, 6));
+      setStats({
+        totalStudents: response.pagination.total,
+        needSupport: allStudents.filter((s: Student) => s.supportLevel === 'INTENSIVE' || s.supportLevel === 'HIGH').length,
+        onTrack: Math.round(((allStudents.length - allStudents.filter((s: Student) => s.supportLevel === 'INTENSIVE' || s.supportLevel === 'HIGH').length) / allStudents.length) * 100) || 0,
+        recentUpdates: allStudents.length
+      });
     } catch (error) {
-      console.error('Error fetching dashboard data:', error);
-      loadMockData();
+      console.error('Error fetching students:', error);
+      throw error;
     }
   };
 
-  const loadMockData = () => {
-    // Mock data that matches your screenshot
-    const mockStudents: Student[] = [
-      {
-        id: '1',
-        name: 'Alex Thompson',
-        grade: 'Grade 4',
-        readingLevel: 'Developing',
-        writingLevel: 'Emerging',
-        lastComment: 'Struggles with comprehension of multi-paragraph...',
-        lastUpdated: 'Oct 15, 2025'
-      },
-      {
-        id: '2',
-        name: 'Emma Rodriguez',
-        grade: 'Grade 3',
-        readingLevel: 'Proficient',
-        writingLevel: 'Proficient',
-        lastComment: 'Excellent progress! Reading above grade level...',
-        lastUpdated: 'Oct 14, 2025'
-      },
-      {
-        id: '3',
-        name: 'Jordan Kim',
-        grade: 'Grade 5',
-        readingLevel: 'Emerging',
-        writingLevel: 'Developing',
-        lastComment: 'IEP accommodations in place. Benefits from ex...',
-        lastUpdated: 'Oct 16, 2025'
-      },
-      {
-        id: '4',
-        name: 'Sophia Chen',
-        grade: 'Grade 4',
-        readingLevel: 'Developing',
-        writingLevel: 'Developing',
-        lastComment: 'English Language Learner. Strong math skills. R...',
-        lastUpdated: 'Oct 13, 2025'
-      },
-      {
-        id: '5',
-        name: 'Marcus Johnson',
-        grade: 'Grade 3',
-        readingLevel: 'Developing',
-        writingLevel: 'Emerging',
-        lastComment: 'ADHD diagnosis. Benefits from movement bre...',
-        lastUpdated: 'Oct 17, 2025'
-      },
-      {
-        id: '6',
-        name: 'Isabella Martinez',
-        grade: 'Grade 5',
-        readingLevel: 'Proficient',
-        writingLevel: 'Developing',
-        lastComment: 'Strong reader but struggles with written expre...',
-        lastUpdated: 'Oct 12, 2025'
-      }
-    ];
-    setStudents(mockStudents);
+  const handleLogout = () => {
+    authService.logout();
+    router.push('/login');
+  };
+
+  const handleViewStudent = (studentId: string) => {
+    router.push(`/students/${studentId}`);
+  };
+
+  const handleAISuggest = (studentId: string) => {
+    router.push(`/students/${studentId}/insights`);
   };
 
   const getStatusColor = () => {
@@ -153,16 +112,28 @@ export default function Home() {
     }
   };
 
-  const getLevelColor = (level: string) => {
+  const getSupportLevelColor = (level: string) => {
     switch (level) {
-      case 'Proficient': return 'bg-green-500';
-      case 'Developing': return 'bg-yellow-500';
-      case 'Emerging': return 'bg-orange-500';
-      default: return 'bg-gray-500';
+      case 'LOW': return 'bg-green-100 text-green-800';
+      case 'MODERATE': return 'bg-yellow-100 text-yellow-800';
+      case 'HIGH': return 'bg-orange-100 text-orange-800';
+      case 'INTENSIVE': return 'bg-red-100 text-red-800';
+      default: return 'bg-gray-100 text-gray-800';
     }
   };
 
   const tabs = ['Student Records', 'Incident Reports', 'AI Insights', 'Analytics'];
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="text-center">
+          <div className="text-4xl mb-4">⏳</div>
+          <p className="text-gray-600">Loading dashboard...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -187,8 +158,11 @@ export default function Home() {
                 {getStatusText()}
               </div>
               <div className="text-white">
-                <span className="text-sm">Welcome, Ms. Johnson</span>
-                <button className="ml-3 bg-red-500 hover:bg-red-600 px-3 py-1 rounded text-sm">
+                <span className="text-sm">Welcome, {user?.firstName} {user?.lastName}</span>
+                <button 
+                  onClick={handleLogout}
+                  className="ml-3 bg-red-500 hover:bg-red-600 px-3 py-1 rounded text-sm transition"
+                >
                   Logout
                 </button>
               </div>
@@ -205,7 +179,7 @@ export default function Home() {
               <button
                 key={tab}
                 onClick={() => setActiveTab(tab)}
-                className={`py-4 px-1 border-b-2 font-medium text-sm ${
+                className={`py-4 px-1 border-b-2 font-medium text-sm transition ${
                   activeTab === tab
                     ? 'border-blue-500 text-blue-600'
                     : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
@@ -223,7 +197,6 @@ export default function Home() {
         <div className="px-4 py-6 sm:px-0">
           {/* Stats Cards */}
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4 mb-8">
-            {/* Total Students */}
             <div className="bg-gradient-to-r from-purple-500 to-purple-700 overflow-hidden shadow rounded-lg text-white">
               <div className="p-5">
                 <div className="flex items-center justify-between">
@@ -240,7 +213,6 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Need Support */}
             <div className="bg-gradient-to-r from-pink-500 to-red-500 overflow-hidden shadow rounded-lg text-white">
               <div className="p-5">
                 <div className="flex items-center justify-between">
@@ -257,7 +229,6 @@ export default function Home() {
               </div>
             </div>
 
-            {/* On Track */}
             <div className="bg-gradient-to-r from-cyan-500 to-blue-500 overflow-hidden shadow rounded-lg text-white">
               <div className="p-5">
                 <div className="flex items-center justify-between">
@@ -274,7 +245,6 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Recent Updates */}
             <div className="bg-gradient-to-r from-green-500 to-green-600 overflow-hidden shadow rounded-lg text-white">
               <div className="p-5">
                 <div className="flex items-center justify-between">
@@ -292,46 +262,6 @@ export default function Home() {
             </div>
           </div>
 
-          {/* Filters */}
-          <div className="bg-white p-4 rounded-lg shadow mb-6">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Grade Level</label>
-                <select className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500">
-                  <option>All Grades</option>
-                  <option>Grade 3</option>
-                  <option>Grade 4</option>
-                  <option>Grade 5</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Reading Level</label>
-                <select className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500">
-                  <option>All Levels</option>
-                  <option>Emerging</option>
-                  <option>Developing</option>
-                  <option>Proficient</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Support Needs</label>
-                <select className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500">
-                  <option>All Students</option>
-                  <option>Needs Support</option>
-                  <option>On Track</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Search Student</label>
-                <input 
-                  type="text" 
-                  placeholder="Enter name..."
-                  className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-            </div>
-          </div>
-
           {/* Students Table */}
           <div className="bg-white shadow rounded-lg overflow-hidden">
             <div className="overflow-x-auto">
@@ -345,16 +275,7 @@ export default function Home() {
                       Grade
                     </th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Reading Level
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Writing Level
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Recent Comments
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                      Last Updated
+                      Support Level
                     </th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       Actions
@@ -362,55 +283,56 @@ export default function Home() {
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
-                  {students.map((student) => (
-                    <tr key={student.id} className="hover:bg-gray-50">
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="flex items-center">
-                          <div className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center">
-                            <span className="text-blue-600 font-medium text-sm">
-                              {student.name.split(' ').map(n => n[0]).join('')}
-                            </span>
+                  {students.length > 0 ? (
+                    students.map((student) => (
+                      <tr key={student.id} className="hover:bg-gray-50">
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <div className="flex items-center">
+                            <div className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center">
+                              <span className="text-blue-600 font-medium text-sm">
+                                {student.firstName[0]}{student.lastName[0]}
+                              </span>
+                            </div>
+                            <div className="ml-3">
+                              <div className="text-sm font-medium text-gray-900">
+                                {student.firstName} {student.lastName}
+                              </div>
+                            </div>
                           </div>
-                          <div className="ml-3">
-                            <div className="text-sm font-medium text-gray-900">{student.name}</div>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-blue-100 text-blue-800">
-                          {student.grade}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="flex items-center">
-                          <div className={`w-3 h-3 rounded-full mr-2 ${getLevelColor(student.readingLevel)}`}></div>
-                          <span className="text-sm text-gray-900">{student.readingLevel}</span>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="flex items-center">
-                          <div className={`w-3 h-3 rounded-full mr-2 ${getLevelColor(student.writingLevel)}`}></div>
-                          <span className="text-sm text-gray-900">{student.writingLevel}</span>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 max-w-xs">
-                        <div className="text-sm text-gray-500 truncate" title={student.lastComment}>
-                          {student.lastComment}
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                        {student.lastUpdated}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm space-x-2">
-                        <button className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded text-xs">
-                          View
-                        </button>
-                        <button className="bg-purple-600 hover:bg-purple-700 text-white px-3 py-1 rounded text-xs">
-                          AI Suggest
-                        </button>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-blue-100 text-blue-800">
+                            {student.grade}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getSupportLevelColor(student.supportLevel)}`}>
+                            {student.supportLevel}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm space-x-2">
+                          <button 
+                            onClick={() => handleViewStudent(student.id)}
+                            className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded text-xs transition"
+                          >
+                            View
+                          </button>
+                          <button 
+                            onClick={() => handleAISuggest(student.id)}
+                            className="bg-purple-600 hover:bg-purple-700 text-white px-3 py-1 rounded text-xs transition"
+                          >
+                            AI Suggest
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={4} className="px-6 py-4 text-center text-gray-500">
+                        No students found
                       </td>
                     </tr>
-                  ))}
+                  )}
                 </tbody>
               </table>
             </div>
