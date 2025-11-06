@@ -1,0 +1,32 @@
+{
+  "name": "student-information-system",
+  "version": "0.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev --parallel",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "clean": "turbo run clean",
+    "db:generate": "turbo run generate --filter=@sis/database",
+    "db:migrate": "turbo run migrate --filter=@sis/database",
+    "db:seed": "turbo run seed --filter=@sis/database",
+    "db:studio": "turbo run studio --filter=@sis/database",
+    "api:dev": "turbo run dev --filter=@sis/api",
+    "web:dev": "turbo run dev --filter=@sis/web",
+    "install:all": "npm install && npm install --workspaces"
+  },
+  "devDependencies": {
+    "turbo": "^1.10.16",
+    "typescript": "^5.2.2",
+    "@types/node": "^20.8.0"
+  },
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=8.0.0"
+  }
+}
